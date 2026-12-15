@@ -1,0 +1,5 @@
+# codigo de acesso deste PC (cada instalacao gera o seu)
+config.json
+# perfil do navegador do player (login do YouTube, cookies)
+perfil-player/
+__pycache__/

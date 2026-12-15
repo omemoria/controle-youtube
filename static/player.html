@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>YouTube no PC</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee; overflow: hidden;
+    font-family: system-ui, "Segoe UI", sans-serif; }
+  #yt { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; background: #0b0b0d; text-align: center; padding: 24px; }
+  .hidden { display: none !important; }
+  h1 { margin: 0; font-size: 34px; font-weight: 600; }
+  .qr { background: #fff; padding: 14px; border-radius: 16px; line-height: 0; }
+  .qr:empty { display: none; }
+  .qr svg { width: 260px; height: 260px; display: block; }
+  .qr.small svg { width: 170px; height: 170px; }
+  .url { font-size: 22px; line-height: 1.5; font-weight: 700; color: #ff4e45; letter-spacing: .5px; }
+  .muted { color: #9a9aa2; font-size: 17px; max-width: 640px; line-height: 1.45; }
+  #activate { cursor: pointer; z-index: 10; background: #0b0b0d; }
+  .btn { background: #ff0033; color: #fff; border: 0; border-radius: 999px; padding: 16px 34px;
+    font-size: 20px; font-weight: 600; cursor: pointer; }
+  #dot { position: fixed; right: 12px; bottom: 10px; width: 9px; height: 9px; border-radius: 50%;
+    background: #3a3; opacity: .6; z-index: 20; }
+  #dot.off { background: #c33; opacity: 1; }
+</style>
+</head>
+<body>
+<div id="yt"></div>
+
+<div id="idle" class="screen">
+  <h1>Pronto para tocar</h1>
+  <div class="muted">Aponte a câmera do celular (mesma rede Wi-Fi):</div>
+  <div class="qr"></div>
+  <div class="urls url">…</div>
+  <div class="muted">Dê dois cliques na tela para entrar ou sair da tela cheia.</div>
+</div>
+
+<div id="activate" class="screen">
+  <h1>Clique para ativar</h1>
+  <div class="muted">O navegador só deixa tocar com som depois de um clique nesta página.
+    Faça isso uma vez e deixe esta aba aberta.</div>
+  <button class="btn">Ativar e ir para tela cheia</button>
+  <div class="muted" style="margin-top:10px">Para controlar pelo celular:</div>
+  <div class="qr small"></div>
+</div>
+
+<div id="dot" title="Conexão com o servidor"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let player = null, ready = false, pending = [], currentId = null;
+
+// QR code com o endereço da rede de casa (o primeiro da lista)
+let phoneUrls = [];
+function drawQr() {
+  if (!phoneUrls.length || typeof qrcode !== 'function') return;
+  const qr = qrcode(0, 'M');
+  qr.addData(phoneUrls[0]);
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+  document.querySelectorAll('.qr').forEach(el => el.innerHTML = svg);
+}
+fetch('/api/info').then(r => r.json()).then(info => {
+  phoneUrls = info.ips.map(ip => `http://${ip}:${info.port}/?k=${info.code}`);
+  document.querySelectorAll('.urls').forEach(el => el.innerHTML =
+    info.ips.map(ip => `http://${ip}:${info.port}`).join('<br>') +
+    `<div class="muted" style="margin-top:6px">código de acesso: <b style="color:#fff">${info.code}</b></div>`);
+  drawQr();
+});
+
+// Aberto pelo server.py (Edge/Chrome com autoplay liberado) nao precisa do clique
+function autoplayAllowed() {
+  try { const c = new AudioContext(); const ok = c.state === 'running'; c.close(); return ok; }
+  catch { return false; }
+}
+if (autoplayAllowed()) $('#activate').classList.add('hidden');
+const qrLib = document.createElement('script');
+qrLib.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+qrLib.onload = drawQr;  // sem internet o QR some e fica só o endereço escrito
+document.head.appendChild(qrLib);
+
+$('#activate').addEventListener('click', () => {
+  $('#activate').classList.add('hidden');
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  if (ready) { player.unMute(); if (currentId) player.playVideo(); }
+});
+document.addEventListener('dblclick', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+});
+
+// API do YouTube
+const tag = document.createElement('script');
+tag.src = 'https://www.youtube.com/iframe_api';
+document.head.appendChild(tag);
+
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('yt', {
+    width: '100%', height: '100%',
+    playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1,
+                  origin: location.origin },
+    events: {
+      onReady: () => { ready = true; pending.splice(0).forEach(handle); },
+      onStateChange: e => {
+        if (e.data === YT.PlayerState.ENDED) post('/api/ended', { id: currentId });
+        sendStatus();
+      },
+      onError: e => post('/api/error', { code: e.data, id: currentId }),
+    },
+  });
+};
+
+function post(url, body) {
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(body) }).catch(() => {});
+}
+
+function handle(msg) {
+  if (!ready) { pending.push(msg); return; }
+  switch (msg.type) {
+    case 'load':
+      currentId = msg.id;
+      $('#idle').classList.add('hidden');
+      player.loadVideoById(msg.id);
+      break;
+    case 'stop':
+      currentId = null;
+      player.stopVideo();
+      $('#idle').classList.remove('hidden');
+      break;
+    case 'play': player.playVideo(); break;
+    case 'pause': player.pauseVideo(); break;
+    case 'toggle':
+      player.getPlayerState() === YT.PlayerState.PLAYING ? player.pauseVideo() : player.playVideo();
+      break;
+    case 'seek': player.seekTo(msg.to, true); break;
+    case 'seek_rel': player.seekTo(Math.max(0, player.getCurrentTime() + msg.by), true); break;
+    case 'volume': player.unMute(); player.setVolume(msg.value); break;
+    case 'mute': player.isMuted() ? player.unMute() : player.mute(); break;
+  }
+  setTimeout(sendStatus, 300);
+}
+
+function sendStatus() {
+  if (!ready) return;
+  const d = player.getVideoData ? player.getVideoData() : {};
+  post('/api/status', {
+    state: player.getPlayerState(),
+    time: player.getCurrentTime() || 0,
+    duration: player.getDuration() || 0,
+    volume: player.getVolume(),
+    muted: player.isMuted(),
+    id: currentId,
+    title: d && d.title || '',
+    activated: $('#activate').classList.contains('hidden'),
+  });
+}
+setInterval(sendStatus, 1000);
+
+// eventos do servidor
+function connect() {
+  const es = new EventSource('/events');
+  es.onopen = () => $('#dot').classList.remove('off');
+  es.onmessage = e => handle(JSON.parse(e.data));
+  es.onerror = () => $('#dot').classList.add('off');  // EventSource reconecta sozinho
+}
+connect();
+</script>
+</body>
+</html>
