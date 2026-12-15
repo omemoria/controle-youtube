@@ -5,9 +5,10 @@ O PC toca o vídeo (no telão, na caixa de som), e você escolhe e controla tudo
 - Busca no YouTube ou cola um link direto do celular
 - Tocar, pausar, voltar e avançar 10 segundos, pular para qualquer ponto, volume e mudo
 - Fila: o próximo vídeo começa sozinho quando o atual termina
+- Salvar vídeos no PC (até 1080p, em MP4) com um toque no celular
 - QR code na tela do PC para conectar o celular na hora
 - Código de acesso: só quem escaneou o QR (ou sabe o código) consegue controlar, mesmo com todo mundo no mesmo Wi-Fi
-- Não precisa instalar nada além do Python, e não precisa de chave de API do YouTube
+- Não precisa de chave de API do YouTube. O `iniciar.bat` instala sozinho o que falta
 
 ## O que precisa
 
@@ -29,6 +30,17 @@ O PC toca o vídeo (no telão, na caixa de som), e você escolhe e controla tudo
 O celular fica conectado por 1 ano. Nas próximas vezes é só abrir o mesmo endereço (dica: adicione à tela inicial do celular).
 
 Para fechar tudo: feche a janela do player e a janela preta do servidor.
+
+## Salvar vídeos no PC
+
+Toque em **⬇** num resultado da busca, ou em **"Salvar este vídeo no PC"** com um vídeo tocando. O progresso aparece no celular, em **Salvos no PC**.
+
+- Os vídeos vão para a pasta **Vídeos\Controle YouTube** do usuário do PC. Para usar outra pasta, defina a variável de ambiente `PASTA_VIDEOS`.
+- Qualidade de até 1080p, em MP4 (abre no PowerPoint, no Holyrics, no VLC etc.).
+- Transmissões ao vivo não podem ser salvas.
+- Usa o [yt-dlp](https://github.com/yt-dlp/yt-dlp), com o ffmpeg e o Deno instalados pelo pip. O `iniciar.bat` instala e atualiza os três a cada início, porque o YouTube muda com frequência e versões antigas param de funcionar. Na primeira vez isso demora um pouco.
+
+Atenção: baixar vídeos vai contra os termos de uso do YouTube. Use para vídeos que vocês têm direito de usar, como os do próprio canal da igreja, os liberados pelo autor ou os de licença Creative Commons.
 
 ## Dicas para a igreja
 
@@ -57,7 +69,8 @@ Para fechar tudo: feche a janela do player e a janela preta do servidor.
 |---|---|
 | `iniciar.bat` | Liga o servidor e abre o player |
 | `entrar-no-youtube.bat` | Abre o YouTube no navegador do player para entrar na conta |
-| `server.py` | O servidor (só usa a biblioteca padrão do Python) |
+| `server.py` | O servidor (só usa a biblioteca padrão do Python, menos para salvar vídeos) |
+| `requirements.txt` | O que o botão "Salvar no PC" precisa (yt-dlp, ffmpeg, Deno) |
 | `static/player.html` | A tela que toca os vídeos no PC |
 | `static/controle.html` | A tela de controle do celular |
 

@@ -50,6 +50,9 @@ def load_code():
 
 
 CODE = load_code()
+VIDEOS_DIR = os.environ.get("PASTA_VIDEOS") or os.path.join(
+    os.path.expanduser("~"), "Videos", "Controle YouTube")
+VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".m4a", ".mp3")
 
 lock = threading.Lock()
 state = {
@@ -182,6 +185,121 @@ def search(q):
     return out
 
 
+# ---------- salvar videos no PC (yt-dlp) ----------
+
+downloads = []            # trabalhos desta sessao: {id, title, thumb, status, progress, file, error}
+download_jobs = queue.Queue()
+
+
+def ytdlp_options(job):
+    import imageio_ffmpeg
+    parts = {}
+
+    def hook(d):
+        name = d.get("filename") or d.get("tmpfilename") or ""
+        if d["status"] == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            parts[name] = (d.get("downloaded_bytes") or 0, total)
+        elif d["status"] == "finished":
+            done = d.get("total_bytes") or d.get("downloaded_bytes") or 0
+            parts[name] = (done, done)
+        got = sum(p[0] for p in parts.values())
+        tot = sum(p[1] for p in parts.values())
+        with lock:
+            job["progress"] = round(100 * got / tot) if tot else 0
+            # video e audio vem separados: so passa de ~99% quando os dois terminaram
+            if job["progress"] >= 100 and len(parts) < 2:
+                job["progress"] = 99
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "paths": {"home": VIDEOS_DIR},
+        "outtmpl": "%(title)s [%(id)s].%(ext)s",
+        "windowsfilenames": True,
+        "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*[height<=1080]+ba/b",
+        "merge_output_format": "mp4",
+        "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
+        "progress_hooks": [hook],
+        "noplaylist": True,
+    }
+    try:  # interpretador de JavaScript que o YouTube passou a exigir
+        import deno
+        opts["js_runtimes"] = {"deno": {"path": deno.find_deno_bin()}}
+    except Exception:
+        pass
+    return opts
+
+
+def download_worker():
+    while True:
+        job = download_jobs.get()
+        with lock:
+            job["status"] = "baixando"
+        try:
+            import yt_dlp
+        except ImportError:
+            with lock:
+                job["status"] = "erro"
+                job["error"] = "Falta instalar o yt-dlp. Feche e abra pelo iniciar.bat."
+            continue
+        try:
+            os.makedirs(VIDEOS_DIR, exist_ok=True)
+            with yt_dlp.YoutubeDL(ytdlp_options(job)) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={job['id']}", download=False)
+                if info.get("is_live"):
+                    raise RuntimeError("Transmissão ao vivo não pode ser salva")
+                info = ydl.process_ie_result(info, download=True)
+                path = (info.get("requested_downloads") or [{}])[0].get("filepath") \
+                    or ydl.prepare_filename(info)
+            with lock:
+                job["status"] = "pronto"
+                job["progress"] = 100
+                job["file"] = os.path.basename(path)
+        except Exception as e:
+            msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
+            msg = re.sub(r"^\[\w+\] [\w-]+: ", "", msg)
+            with lock:
+                job["status"] = "erro"
+                job["error"] = msg[:200]
+
+
+threading.Thread(target=download_worker, daemon=True).start()
+
+
+def start_download(video):
+    for job in downloads:
+        if job["id"] == video["id"] and job["status"] in ("na fila", "baixando", "pronto"):
+            return {"ok": True, "already": True}
+    job = {"id": video["id"], "title": video.get("title") or video["id"],
+           "thumb": video.get("thumb") or thumb(video["id"]),
+           "status": "na fila", "progress": 0, "file": None, "error": None}
+    downloads.insert(0, job)
+    del downloads[30:]
+    download_jobs.put(job)
+    return {"ok": True}
+
+
+def saved_files():
+    try:
+        entries = [e for e in os.scandir(VIDEOS_DIR)
+                   if e.is_file() and e.name.lower().endswith(VIDEO_EXTS)]
+    except OSError:
+        return []
+    entries.sort(key=lambda e: e.stat().st_mtime, reverse=True)
+    out = []
+    for e in entries[:60]:
+        m = re.search(r"\[([A-Za-z0-9_-]{11})\]\.\w+$", e.name)
+        out.append({
+            "file": e.name,
+            "title": re.sub(r"\s*\[[A-Za-z0-9_-]{11}\]$", "", os.path.splitext(e.name)[0]),
+            "size_mb": round(e.stat().st_size / 1048576, 1),
+            "thumb": thumb(m.group(1)) if m else "",
+        })
+    return out
+
+
 # ---------- controle do player ----------
 
 def send_to_players(msg):
@@ -220,6 +338,11 @@ def handle_cmd(cmd):
                 play_now(video)
             else:
                 state["queue"].append(video)
+        elif a == "download":
+            video = cmd.get("video") or state["current"]
+            if not video:
+                return {"ok": False, "error": "Nenhum vídeo para salvar"}
+            return start_download(video)
         elif a == "next":
             play_next()
         elif a == "remove":
@@ -259,6 +382,9 @@ def public_state():
             "status": state["status"],
             "error": state["error"],
             "players": len(players),
+            "downloads": [dict(d) for d in downloads if d["status"] != "pronto"],
+            "saved": saved_files(),
+            "videos_dir": VIDEOS_DIR,
         }
 
 

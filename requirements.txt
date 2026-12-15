@@ -1,0 +1,4 @@
+# So para o botao "Salvar no PC". O resto funciona sem nada disso.
+yt-dlp[default]   # baixa os videos (atualizado a cada inicio, o YouTube muda muito)
+imageio-ffmpeg    # ffmpeg pronto, para juntar video e audio
+deno              # JavaScript que o YouTube exige para liberar os formatos
